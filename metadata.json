@@ -1,0 +1,6 @@
+{
+  "name": "Krikbuzz Live",
+  "description": "AI-powered real-time cricket match centre with live ball-by-ball commentary, predictions, leaderboards, fan chat moderation, and Ask the Match insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

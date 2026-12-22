@@ -1,0 +1,619 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  calculateCurrentRunRate,
+  calculateEconomy,
+  calculateRequiredRunRate,
+  calculateStrikeRate,
+  computeProjectedScoreAndWinProb,
+  formatOvers,
+  getBucketForRuns,
+  isPredictionOpenForOver,
+  scorePrediction,
+  shouldRotateStrike,
+} from '../src/lib/cricketEngine.ts';
+import { hashPassword, signSessionToken, verifyPassword, verifySessionToken } from '../src/lib/auth.ts';
+import { isTransientDbError, withDbRetry } from '../src/db/index.ts';
+import { answerMatchQuestionFromData } from '../src/lib/askMatchFallback.ts';
+import {
+  answerMatchQuestion,
+  enqueueBallCommentary,
+  parseGeminiError,
+} from '../src/lib/gemini.ts';
+import {
+  getFocusTrapTarget,
+  getRovingButtonIndex,
+  shouldCloseOnEscape,
+} from '../src/lib/a11y.ts';
+
+describe('Cricket scoring & over calculations', () => {
+  it('formats overs from legal balls only', () => {
+    assert.equal(formatOvers(0), '0.0');
+    assert.equal(formatOvers(1), '0.1');
+    assert.equal(formatOvers(6), '1.0');
+    assert.equal(formatOvers(14), '2.2');
+    assert.equal(formatOvers(120), '20.0');
+  });
+
+  it('computes current and required run rates accurately', () => {
+    assert.equal(calculateCurrentRunRate(0, 0), 0);
+    assert.equal(calculateCurrentRunRate(18, 12), 9);
+    assert.equal(calculateCurrentRunRate(45, 30), 9);
+    assert.equal(calculateRequiredRunRate(180, 120, 90, 20), 12);
+    assert.equal(calculateRequiredRunRate(150, 152, 100, 20), 0);
+    assert.equal(calculateRequiredRunRate(null, 50, 30, 20), 0);
+  });
+
+  it('computes strike rate and bowling economy safely', () => {
+    assert.equal(calculateStrikeRate(0, 0), 0);
+    assert.equal(calculateStrikeRate(45, 30), 150);
+    assert.equal(calculateEconomy(0, 0), 0);
+    assert.equal(calculateEconomy(24, 18), 8);
+  });
+
+  it('handles strike rotation for legal and illegal deliveries', () => {
+    assert.equal(
+      shouldRotateStrike({
+        outcome: '1',
+        runsBat: 1,
+        runsExtra: 0,
+        totalRuns: 1,
+        extraType: null,
+        isLegal: true,
+        isWicket: false,
+        wicketKind: null,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldRotateStrike({
+        outcome: 'WD',
+        runsBat: 0,
+        runsExtra: 1,
+        totalRuns: 1,
+        extraType: 'wide',
+        isLegal: false,
+        isWicket: false,
+        wicketKind: null,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldRotateStrike({
+        outcome: 'NB',
+        runsBat: 1,
+        runsExtra: 1,
+        totalRuns: 2,
+        extraType: 'no_ball',
+        isLegal: false,
+        isWicket: false,
+        wicketKind: null,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldRotateStrike({
+        outcome: 'LB',
+        runsBat: 0,
+        runsExtra: 1,
+        totalRuns: 1,
+        extraType: 'leg_bye',
+        isLegal: true,
+        isWicket: false,
+        wicketKind: null,
+      }),
+      true,
+    );
+  });
+});
+
+describe('Fan prediction locking and scoring', () => {
+  it('maps over runs into exact prediction buckets', () => {
+    assert.equal(getBucketForRuns(0), '0-5');
+    assert.equal(getBucketForRuns(5), '0-5');
+    assert.equal(getBucketForRuns(6), '6-10');
+    assert.equal(getBucketForRuns(10), '6-10');
+    assert.equal(getBucketForRuns(11), '11+');
+    assert.equal(getBucketForRuns(24), '11+');
+  });
+
+  it('scores exact = 10, adjacent = 3, non-adjacent = 0', () => {
+    assert.deepEqual(scorePrediction('0-5', 4), {
+      points: 10,
+      isCorrect: true,
+      actualBucket: '0-5',
+    });
+    assert.deepEqual(scorePrediction('0-5', 8), {
+      points: 3,
+      isCorrect: false,
+      actualBucket: '6-10',
+    });
+    assert.deepEqual(scorePrediction('0-5', 14), {
+      points: 0,
+      isCorrect: false,
+      actualBucket: '11+',
+    });
+    assert.deepEqual(scorePrediction('6-10', 12), {
+      points: 3,
+      isCorrect: false,
+      actualBucket: '11+',
+    });
+    assert.deepEqual(scorePrediction('11+', 2), {
+      points: 0,
+      isCorrect: false,
+      actualBucket: '0-5',
+    });
+  });
+
+  it('locks predictions once an over starts or match is not live', () => {
+    // Over 1 is open before the first delivery, then locks on any legal ball, wide, or no-ball
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 0, 1, 20, false).open, true);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 0, 1, 20, true).open, false);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 1, 1, 20, true).open, false);
+
+    // Other overs preserve existing behavior and also lock on a wide/no-ball start
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 0, 2, 20, false).open, true);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 6, 2, 20, false).open, false);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 6, 2, 20, true).open, false);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 6, 3, 20).open, true);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 12, 3, 20).open, false);
+    assert.equal(isPredictionOpenForOver('live', 1, 1, 13, 3, 20).open, false);
+    assert.equal(isPredictionOpenForOver('live', 2, 1, 6, 3, 20).open, false);
+    assert.equal(isPredictionOpenForOver('completed', 2, 2, 6, 3, 20).open, false);
+  });
+});
+
+describe('Win probability and projected score estimates', () => {
+  it('always sums probabilities to 100%', () => {
+    const first = computeProjectedScoreAndWinProb({
+      inningsNumber: 1,
+      runs: 84,
+      wickets: 2,
+      legalBalls: 54,
+      oversPerInnings: 20,
+      targetScore: null,
+      battingTeam: 'CS',
+      bowlingTeam: 'MT',
+      teamAShort: 'CS',
+      status: 'live',
+      winner: null,
+    });
+    assert.equal(first.winProbTeamA + first.winProbTeamB, 100);
+    assert.ok(first.projectedScore >= 84);
+    assert.ok(first.factors.length > 0);
+
+    const chase = computeProjectedScoreAndWinProb({
+      inningsNumber: 2,
+      runs: 140,
+      wickets: 3,
+      legalBalls: 96,
+      oversPerInnings: 20,
+      targetScore: 175,
+      battingTeam: 'MT',
+      bowlingTeam: 'CS',
+      teamAShort: 'CS',
+      status: 'live',
+      winner: null,
+    });
+    assert.equal(chase.winProbTeamA + chase.winProbTeamB, 100);
+    assert.ok(chase.winProbTeamB > chase.winProbTeamA);
+  });
+});
+
+describe('Password hashing & session token verification', () => {
+  it('hashes and verifies passwords with scrypt', () => {
+    const hash = hashPassword('password123');
+    assert.ok(hash.includes(':'));
+    assert.equal(verifyPassword('password123', hash), true);
+    assert.equal(verifyPassword('wrongpassword', hash), false);
+    assert.equal(verifyPassword('password123', null), false);
+  });
+
+  it('signs, verifies, and rejects tampered session tokens', () => {
+    const token = signSessionToken({
+      id: 42,
+      uid: 'local:abc',
+      name: 'Test Fan',
+      email: 'fan@example.com',
+      role: 'fan',
+      favouriteTeams: ['CS'],
+      createdAt: new Date(),
+    });
+    const payload = verifySessionToken(token);
+    assert.ok(payload);
+    assert.equal(payload.sub, 42);
+    assert.equal(payload.email, 'fan@example.com');
+    assert.equal(verifySessionToken(`${token}tampered`), null);
+  });
+});
+
+describe('Backend stability safeguards', () => {
+  it('classifies transient PostgreSQL errors accurately without retrying auth or schema errors', () => {
+    assert.equal(isTransientDbError({ code: 'ECONNRESET', message: 'read ECONNRESET' }), true);
+    assert.equal(isTransientDbError({ code: '57P01', message: 'terminating connection' }), true);
+    assert.equal(isTransientDbError(new Error('Connection terminated unexpectedly')), true);
+    assert.equal(isTransientDbError({ code: '28P01', message: 'password authentication failed' }), false);
+    assert.equal(isTransientDbError({ code: '42P01', message: 'relation does not exist' }), false);
+    assert.equal(isTransientDbError({ code: '23505', message: 'duplicate key value' }), false);
+  });
+
+  it('recovers from transient DB disconnect using bounded retry and aborts non-retryable errors', async () => {
+    let attempts = 0;
+    const recovered = await withDbRetry(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        const err = new Error('Connection terminated unexpectedly') as Error & { code?: string };
+        err.code = '57P01';
+        throw err;
+      }
+      return 'ok';
+    }, 'unit_test_recovery');
+    assert.equal(recovered, 'ok');
+    assert.equal(attempts, 2);
+
+    let schemaAttempts = 0;
+    await assert.rejects(
+      () =>
+        withDbRetry(async () => {
+          schemaAttempts += 1;
+          const err = new Error('column missing') as Error & { code?: string };
+          err.code = '42703';
+          throw err;
+        }, 'unit_test_schema'),
+      /column missing/,
+    );
+    assert.equal(schemaAttempts, 1);
+  });
+
+  it('detects Gemini HTTP 429, 503, and daily quota exhaustion errors', () => {
+    const rate429 = parseGeminiError({ status: 429, message: 'RESOURCE_EXHAUSTED: retry in 45s' });
+    assert.equal(rate429.status, 429);
+    assert.equal(rate429.isRateLimit, true);
+    assert.equal(rate429.isDailyQuota, false);
+    assert.equal(rate429.retryAfterMs, 45_000);
+
+    const daily = parseGeminiError({
+      status: 429,
+      message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, PerDay',
+    });
+    assert.equal(daily.isDailyQuota, true);
+
+    const unavailable = parseGeminiError({ status: 503, message: 'Service UNAVAILABLE' });
+    assert.equal(unavailable.status, 503);
+    assert.equal(unavailable.isServiceUnavailable, true);
+  });
+
+  it('delivers immediate English and Tamil fallback commentary without blocking', () => {
+    const originalKey = process.env['GEMINI_API_KEY'];
+    delete process.env['GEMINI_API_KEY'];
+    try {
+      let received: { en: string; ta: string; status: string } | null = null;
+      enqueueBallCommentary(
+        {
+          delivery: {
+            outcome: '4',
+            runsBat: 4,
+            runsExtra: 0,
+            totalRuns: 4,
+            extraType: null,
+            isLegal: true,
+            isWicket: false,
+            wicketKind: null,
+          },
+          batter: 'R. Gaikwad',
+          bowler: 'J. Bumrah',
+          overLabel: '1.2',
+          battingTeam: 'Chennai Strikers',
+          scoreAfter: 12,
+          wicketsAfter: 0,
+        },
+        (res) => {
+          received = res;
+        },
+      );
+      assert.ok(received);
+      assert.equal((received as { status: string }).status, 'fallback');
+      assert.ok((received as { en: string }).en.includes('Four'));
+      assert.ok((received as { ta: string }).ta.length > 0);
+    } finally {
+      if (originalKey !== undefined) process.env['GEMINI_API_KEY'] = originalKey;
+    }
+  });
+});
+
+describe('Ask the Match deterministic DB-backed fallback', () => {
+  const sampleMatchContext: Record<string, unknown> = {
+    matchTitle: 'Chennai Strikers vs Mumbai Titans',
+    venue: 'MA Chidambaram Stadium, Chennai',
+    status: 'live',
+    toss: 'Chennai Strikers won the toss and elected to bat first',
+    winner: null,
+    scoreboard: {
+      matchId: 'demo',
+      status: 'live',
+      currentInnings: 2,
+      oversPerInnings: 20,
+      battingTeam: 'MT',
+      battingTeamName: 'Mumbai Titans',
+      bowlingTeam: 'CS',
+      bowlingTeamName: 'Chennai Strikers',
+      runs: 112,
+      wickets: 3,
+      legalBalls: 78,
+      overs: '13.0',
+      crr: 8.62,
+      rrr: 9.86,
+      targetScore: 181,
+      runsNeeded: 69,
+      ballsRemaining: 42,
+      striker: 'S. Yadav',
+      nonStriker: 'T. Varma',
+      bowler: 'M. Pathirana',
+      winner: null,
+    },
+    topScorer: {
+      innings: 1,
+      name: 'R. Gaikwad',
+      team: 'CS',
+      runs: 64,
+      balls: 41,
+      fours: 7,
+      sixes: 2,
+      strikeRate: 156.1,
+      isOut: true,
+      dismissal: 'caught at long-on b J. Bumrah',
+    },
+    highestStrikeRateBatterMin3Balls: {
+      innings: 2,
+      name: 'S. Yadav',
+      team: 'MT',
+      runs: 38,
+      balls: 19,
+      fours: 4,
+      sixes: 2,
+      strikeRate: 200.0,
+      isOut: false,
+      dismissal: null,
+    },
+    leadingBowler: {
+      innings: 1,
+      name: 'J. Bumrah',
+      team: 'MT',
+      overs: '4.0',
+      runsConceded: 24,
+      wickets: 3,
+      economy: 6.0,
+    },
+    allBatters: [
+      {
+        innings: 1,
+        name: 'R. Gaikwad',
+        team: 'CS',
+        runs: 64,
+        balls: 41,
+        fours: 7,
+        sixes: 2,
+        strikeRate: 156.1,
+        isOut: true,
+        dismissal: 'caught at long-on b J. Bumrah',
+      },
+      {
+        innings: 2,
+        name: 'S. Yadav',
+        team: 'MT',
+        runs: 38,
+        balls: 19,
+        fours: 4,
+        sixes: 2,
+        strikeRate: 200.0,
+        isOut: false,
+        dismissal: null,
+      },
+    ],
+    allBowlers: [
+      {
+        innings: 1,
+        name: 'J. Bumrah',
+        team: 'MT',
+        overs: '4.0',
+        runsConceded: 24,
+        wickets: 3,
+        economy: 6.0,
+      },
+      {
+        innings: 2,
+        name: 'M. Pathirana',
+        team: 'CS',
+        overs: '3.0',
+        runsConceded: 21,
+        wickets: 2,
+        economy: 7.0,
+      },
+    ],
+  };
+
+  it('uses Gemini response when available', async () => {
+    let called = false;
+    const answer = await answerMatchQuestion('What is the current score?', sampleMatchContext, {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            called = true;
+            return { output_text: 'Mumbai Titans are 112/3 after 13.0 overs.' };
+          },
+        },
+      },
+    });
+    assert.equal(called, true);
+    assert.equal(answer, 'Mumbai Titans are 112/3 after 13.0 overs.');
+  });
+
+  it('falls back to stored match data on daily quota, rate limit, 503, missing client, or empty output', async () => {
+    const quotaError = Object.assign(
+      new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
+      { status: 429 },
+    );
+    const unavailableError = Object.assign(new Error('Service UNAVAILABLE'), { status: 503 });
+
+    const quotaAnswer = await answerMatchQuestion('What is the current score?', sampleMatchContext, {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            throw quotaError;
+          },
+        },
+      },
+    });
+    assert.match(quotaAnswer, /Mumbai Titans are 112\/3 in 13\.0\/20\.0 overs/);
+    assert.match(quotaAnswer, /Target: 181/);
+    assert.match(quotaAnswer, /69 runs/);
+
+    const unavailableAnswer = await answerMatchQuestion('How many wickets have fallen?', sampleMatchContext, {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            throw unavailableError;
+          },
+        },
+      },
+    });
+    assert.match(unavailableAnswer, /lost 3 wickets/);
+    assert.match(unavailableAnswer, /7 wickets remaining/);
+
+    const noClientAnswer = await answerMatchQuestion('What is the current run rate?', sampleMatchContext, {
+      aiClient: null,
+    });
+    assert.match(noClientAnswer, /8\.62/);
+    assert.match(noClientAnswer, /Required run rate is 9\.86/);
+
+    const emptyOutputAnswer = await answerMatchQuestion('Who is the top scorer?', sampleMatchContext, {
+      aiClient: {
+        interactions: {
+          create: async () => ({ output_text: '   ' }),
+        },
+      },
+    });
+    assert.match(emptyOutputAnswer, /R\. Gaikwad/);
+    assert.match(emptyOutputAnswer, /64 runs/);
+  });
+
+  it('answers all supported match questions accurately from database snapshot', () => {
+    const overs = answerMatchQuestionFromData('How many overs have been bowled?', sampleMatchContext);
+    assert.match(overs, /13\.0\/20\.0 overs/);
+    assert.match(overs, /42 balls remaining/);
+
+    const currentBowler = answerMatchQuestionFromData('Who is bowling right now?', sampleMatchContext);
+    assert.match(currentBowler, /M\. Pathirana/);
+    assert.match(currentBowler, /2\/21 in 3\.0 overs/);
+
+    const bowlingFigures = answerMatchQuestionFromData('Show bowling figures', sampleMatchContext);
+    assert.match(bowlingFigures, /J\. Bumrah \(MT\) \[Inn 1\]: 3\/24 in 4\.0 overs \(economy 6\.00\)/);
+
+    const specificBowler = answerMatchQuestionFromData('What are Bumrah bowling stats?', sampleMatchContext);
+    assert.match(specificBowler, /J\. Bumrah/);
+    assert.match(specificBowler, /3\/24/);
+
+    const strikeRate = answerMatchQuestionFromData('Which player has the highest strike rate?', sampleMatchContext);
+    assert.match(strikeRate, /S\. Yadav/);
+    assert.match(strikeRate, /200\.0/);
+
+    const status = answerMatchQuestionFromData('What is the current innings and match status?', sampleMatchContext);
+    assert.match(status, /Match status: live/);
+    assert.match(status, /Innings 2 of 2/);
+
+    const completedContext: Record<string, unknown> = {
+      ...sampleMatchContext,
+      status: 'completed',
+      winner: 'Mumbai Titans (MT) won by 5 wickets',
+      scoreboard: { ...(sampleMatchContext['scoreboard'] as Record<string, unknown>), status: 'completed' },
+    };
+    const winnerAnswer = answerMatchQuestionFromData('Who won the match?', completedContext);
+    assert.match(winnerAnswer, /Match status: completed/);
+    assert.match(winnerAnswer, /Mumbai Titans \(MT\) won by 5 wickets/);
+  });
+
+  it('refuses unknown or unsupported questions without inventing statistics', () => {
+    const weather = answerMatchQuestionFromData('What is the weather forecast today?', sampleMatchContext);
+    assert.match(weather, /unavailable in the stored match data/i);
+
+    const history = answerMatchQuestionFromData('Who won the 2011 World Cup?', sampleMatchContext);
+    assert.match(history, /unavailable in the stored match data/i);
+
+    const random = answerMatchQuestionFromData('Tell me a joke about cricket', sampleMatchContext);
+    assert.match(random, /unavailable in the stored match data/i);
+
+    const upcomingContext: Record<string, unknown> = {
+      matchTitle: 'Bengaluru Royals vs Kolkata Hawks',
+      venue: 'M. Chinnaswamy Stadium, Bengaluru',
+      status: 'upcoming',
+      scoreboard: null,
+      topScorer: null,
+      highestStrikeRateBatterMin3Balls: null,
+      leadingBowler: null,
+      allBatters: [],
+      allBowlers: [],
+    };
+    assert.match(
+      answerMatchQuestionFromData('Who is the top scorer?', upcomingContext),
+      /unavailable/i,
+    );
+    assert.match(
+      answerMatchQuestionFromData('Show bowling figures', upcomingContext),
+      /not available/i,
+    );
+    assert.match(
+      answerMatchQuestionFromData('What is the current score?', upcomingContext),
+      /No score is available yet/i,
+    );
+    assert.match(
+      answerMatchQuestionFromData('What is the match status?', upcomingContext),
+      /upcoming/i,
+    );
+  });
+});
+
+describe('Keyboard accessibility helpers', () => {
+  it('wraps Tab focus forward from last element to first element', () => {
+    const els = ['close', 'email', 'submit', 'google'];
+    assert.equal(getFocusTrapTarget(els, 'google', false), 'close');
+    assert.equal(getFocusTrapTarget(els, 'email', false), null);
+  });
+
+  it('wraps Shift+Tab focus backward from first element to last element', () => {
+    const els = ['close', 'email', 'submit', 'google'];
+    assert.equal(getFocusTrapTarget(els, 'close', true), 'google');
+    assert.equal(getFocusTrapTarget(els, 'submit', true), null);
+  });
+
+  it('pulls focus back inside container when active element is outside or empty', () => {
+    const els = ['first', 'middle', 'last'];
+    assert.equal(getFocusTrapTarget(els, 'outside', false), 'first');
+    assert.equal(getFocusTrapTarget(els, 'outside', true), 'last');
+    assert.equal(getFocusTrapTarget(els, null, false), 'first');
+    assert.equal(getFocusTrapTarget(els, null, true), 'last');
+    assert.equal(getFocusTrapTarget([], 'first', false), null);
+  });
+
+  it('handles Escape key consistently and ignores other keys', () => {
+    assert.equal(shouldCloseOnEscape('Escape'), true);
+    assert.equal(shouldCloseOnEscape('Esc'), true);
+    assert.equal(shouldCloseOnEscape('Enter'), false);
+    assert.equal(shouldCloseOnEscape('Tab'), false);
+    assert.equal(shouldCloseOnEscape(' '), false);
+  });
+
+  it('navigates prediction over buttons with ArrowRight, ArrowLeft, Home, and End', () => {
+    assert.equal(getRovingButtonIndex(0, 4, 'ArrowRight'), 1);
+    assert.equal(getRovingButtonIndex(3, 4, 'ArrowRight'), 0);
+    assert.equal(getRovingButtonIndex(0, 4, 'ArrowLeft'), 3);
+    assert.equal(getRovingButtonIndex(2, 4, 'ArrowLeft'), 1);
+    assert.equal(getRovingButtonIndex(2, 4, 'Home'), 0);
+    assert.equal(getRovingButtonIndex(1, 4, 'End'), 3);
+    assert.equal(getRovingButtonIndex(1, 4, 'Tab'), null);
+    assert.equal(getRovingButtonIndex(1, 4, 'Enter'), null);
+    assert.equal(getRovingButtonIndex(1, 4, ' '), null);
+    assert.equal(getRovingButtonIndex(0, 0, 'ArrowRight'), null);
+    assert.equal(getRovingButtonIndex(0, 1, 'ArrowRight'), 0);
+    assert.equal(getRovingButtonIndex(0, 1, 'ArrowLeft'), 0);
+  });
+});
