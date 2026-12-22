@@ -169,11 +169,16 @@ function attachClientErrorHandler(client: PoolClient): void {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const sqlHost = process.env['SQL_HOST'];
+    const isUnixSocket = Boolean(sqlHost && (sqlHost.startsWith('/') || sqlHost.startsWith('\\\\')));
+    const isLocalTcpHost = sqlHost === 'localhost' || sqlHost === '127.0.0.1' || sqlHost === '::1';
+
     global._postgresPool = new Pool({
-      host: process.env['SQL_HOST'],
+      host: sqlHost,
       user: process.env['SQL_USER'],
       password: process.env['SQL_PASSWORD'],
       database: process.env['SQL_DB_NAME'],
+      ssl: isUnixSocket || isLocalTcpHost ? false : { rejectUnauthorized: false },
       max: 8,
       idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 15_000,
@@ -221,6 +226,36 @@ export const pool = createPool();
 export const db = drizzle(pool, { schema });
 
 export type DbClient = NodePgDatabase<typeof schema>;
+
+const REQUIRED_DATABASE_TABLES = [
+  'users',
+  'matches',
+  'innings',
+  'player_stats',
+  'deliveries',
+  'predictions',
+  'leaderboard_scores',
+  'chat_messages',
+  'match_insights',
+  'app_config',
+] as const;
+
+export async function validateDatabaseSchema(): Promise<void> {
+  const result = await pool.query<{ table_name: string }>(
+    `SELECT table_name
+       FROM information_schema.tables
+      WHERE table_schema = 'public'
+        AND table_name = ANY($1::text[])`,
+    [Array.from(REQUIRED_DATABASE_TABLES)],
+  );
+
+  const present = new Set(result.rows.map((row) => row.table_name));
+  const missing = REQUIRED_DATABASE_TABLES.filter((tableName) => !present.has(tableName));
+
+  if (missing.length > 0) {
+    throw new Error(`Database schema is incomplete. Missing tables: ${missing.join(', ')}`);
+  }
+}
 
 async function acquireHealthyTransactionClient(): Promise<PoolClient> {
   let lastError: unknown;

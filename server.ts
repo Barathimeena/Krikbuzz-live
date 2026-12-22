@@ -8,7 +8,12 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { and, desc, eq } from 'drizzle-orm';
 import { createServer as createViteServer } from 'vite';
-import { closePool, db, isTransientDbError } from './src/db/index.ts';
+import {
+  closePool,
+  db,
+  isTransientDbError,
+  validateDatabaseSchema,
+} from './src/db/index.ts';
 import {
   chatMessages,
   deliveries,
@@ -920,6 +925,9 @@ app.post('/api/matches/:id/reset', requireAuth, requireAdmin, async (req: AuthRe
 // Static / Vite Integration & HTTP + WebSocket Server
 // -----------------------------------------------------------------------------
 async function startServer() {
+  await validateDatabaseSchema();
+  await ensureMatchesSeeded();
+
   if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1127,7 +1135,15 @@ process.on('uncaughtException', (err) => {
   }
 });
 
-startServer().catch((err) => {
-  console.error('Fatal server startup error:', err);
-  process.exit(1);
-});
+void validateDatabaseSchema()
+  .then(() => {
+    console.log('Database schema validated successfully.');
+    startServer().catch((err) => {
+      console.error('Fatal server startup error:', err);
+      process.exit(1);
+    });
+  })
+  .catch((err) => {
+    console.error('Database schema validation failed:', err);
+    process.exit(1);
+  });

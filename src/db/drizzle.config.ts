@@ -13,6 +13,9 @@ if (!sqlDbName) throw new Error('SQL_DB_NAME must be set in environment variable
 if (!user) throw new Error('SQL_ADMIN_USER must be set in environment variables.');
 if (!password) throw new Error('SQL_ADMIN_PASSWORD must be set in environment variables.');
 
+const isUnixSocket = sqlHost.startsWith('/') || sqlHost.startsWith('\\\\');
+const isLocalTcpHost = sqlHost === 'localhost' || sqlHost === '127.0.0.1' || sqlHost === '::1';
+
 export default defineConfig({
   schema: './src/db/schema.ts',
   out: './drizzle',
@@ -23,7 +26,9 @@ export default defineConfig({
     user,
     password,
     database: sqlDbName,
-    ssl: false,
+    // Unix sockets and local development do not require TLS.
+    // Render and other remote TCP PostgreSQL hosts use TLS.
+    ssl: isUnixSocket || isLocalTcpHost ? false : { rejectUnauthorized: false },
   },
   verbose: true,
 });

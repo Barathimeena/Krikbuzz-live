@@ -157,7 +157,7 @@ Note: `getGeminiStatus()` is exported for inspecting per-feature cooldown/queue 
 - All secrets (`GEMINI_API_KEY`, `SQL_*`, `SESSION_SECRET`) stay strictly on the server.
 - Passwords hashed with Node `crypto.scryptSync` using per-user 16-byte random salt and verified with `crypto.timingSafeEqual`.
 - Session tokens are HMAC-SHA256 signed with 7-day expiry and held only in JavaScript memory on the client (`src/lib/api.ts`, never in `localStorage` or cookies).
-- Public email/password signup always assigns the `fan` role. The `admin` role is only assigned on verified Firebase Google sign-in matching `ADMIN_EMAIL` (configure `ADMIN_EMAIL` explicitly in production to override the fallback default in `src/lib/auth.ts`).
+- Public email/password signup always assigns the `fan` role. The `admin` role is only assigned on verified Firebase Google Sign-in matching `ADMIN_EMAIL` (configure `ADMIN_EMAIL` explicitly in production to override the fallback default in `src/lib/auth.ts`).
 - All database access uses Drizzle ORM parameterized queries; delivery sequencing uses PostgreSQL row locks (`FOR UPDATE`) inside `withDbTransaction`.
 - Chat endpoints enforce Zod validation (`1–300` chars), duplicate suppression (`15s`), per-user sliding-window rate limiting (`5 messages / 10s`), local abuse/spam filtering (`422`), and Gemini AI moderation (`422` rejected / `503` unavailable).
 
@@ -178,7 +178,7 @@ Note: `getGeminiStatus()` is exported for inspecting per-feature cooldown/queue 
 - **Single-instance in-memory state**: WebSocket rooms, chat rate-limit windows, duplicate tracking, Gemini queues/cooldowns, and ephemeral `SESSION_SECRET` fallback live in process memory and are not shared across horizontally scaled instances or preserved across restarts.
 - **Client session persistence & logout**: Auth tokens are stored only in JS memory (refreshing the page signs the user out), and `POST /api/auth/logout` does not revoke issued HMAC tokens server-side.
 - **Demo reset retention**: `createFreshDemoMatch(true)` clears deliveries, stats, innings, predictions, and insights for `demo`, but does **not** clear `leaderboard_scores` or `chat_messages`.
-- **Database TLS configuration**: `src/db/drizzle.config.ts` hardcodes `ssl: false` for Drizzle Kit pushes, and `src/db/index.ts` does not configure TLS options for remote TCP PostgreSQL hosts requiring SSL.
+- **Database TLS configuration**: Drizzle Kit and the runtime pool both enable TLS for remote TCP PostgreSQL hosts while leaving Unix sockets and local hosts without TLS.
 - **Admin fallback email**: If `ADMIN_EMAIL` is unset, `src/lib/auth.ts` falls back to a hardcoded default address.
 - **External AI availability**: Live Gemini commentary, AI highlights, Ask the Match, and approved `201` chat messages depend on valid API keys and remaining Gemini quota.
 - **Unexposed diagnostics & no CI/CD**: `getGeminiStatus()` has no HTTP route, and the repository has no Dockerfile or automated CI/CD workflow.
