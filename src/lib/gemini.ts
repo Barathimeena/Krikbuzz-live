@@ -912,7 +912,7 @@ export async function moderateChatMessage(
   try {
     return await gate.run(async () => {
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         system_instruction:
           'You are a live sports chat moderator. Decide if the fan message is safe for a family-friendly cricket match chat. Reject profanity, harassment, hate speech, threats, sexual content, or spam/scams. Allow normal sports banter, cheers, frustration about wickets, and team support. Respond strictly in JSON.',
         input: `Message to evaluate: ${JSON.stringify(trimmed)}`,

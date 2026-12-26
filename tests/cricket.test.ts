@@ -881,16 +881,22 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
 
 describe('Chat moderation', () => {
   it('allows clean messages after successful Gemini moderation', async () => {
+    let requestedModel = '';
     const result = await moderateChatMessage('Great shot!', {
       aiClient: {
         interactions: {
-          create: async () =>
-            ({ output_text: JSON.stringify({ allowed: true, reason: 'Safe sports chat.' }) }),
+          create: async (params) => {
+            requestedModel = String(params['model']);
+            return {
+              output_text: JSON.stringify({ allowed: true, reason: 'Safe sports chat.' }),
+            };
+          },
         },
       },
     });
 
     assert.deepEqual(result, { allowed: true });
+    assert.equal(requestedModel, 'gemini-3.5-flash-lite');
   });
 
   it('rejects inappropriate messages with HTTP 422 semantics', async () => {
