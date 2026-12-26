@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, it } from 'node:test';
 import {
   calculateCurrentRunRate,
@@ -31,6 +33,10 @@ import {
   getAskConversationKey,
   shouldClearAskHistory,
 } from '../src/lib/askMatchHistory.ts';
+import { PredictionsPanel } from '../src/components/PredictionsPanel.tsx';
+import { ScoreboardHero } from '../src/components/ScoreboardHero.tsx';
+import { OverviewSection } from '../src/components/OverviewSection.tsx';
+import type { MatchSnapshotDTO, UserDTO } from '../src/types/cricket.ts';
 
 describe('Cricket scoring & over calculations', () => {
   it('formats overs from legal balls only', () => {
@@ -39,6 +45,159 @@ describe('Cricket scoring & over calculations', () => {
     assert.equal(formatOvers(6), '1.0');
     assert.equal(formatOvers(14), '2.2');
     assert.equal(formatOvers(120), '20.0');
+  });
+
+  function createCompletedSnapshot(): MatchSnapshotDTO {
+    const now = '2026-12-26T22:00:00.000Z';
+    return {
+      match: {
+        id: 'demo',
+        title: 'Chennai Strikers vs Mumbai Titans',
+        series: 'Krikbuzz Premier League 2026',
+        venue: 'MA Chidambaram Stadium',
+        format: 'T20',
+        oversPerInnings: 20,
+        status: 'completed',
+        scheduledAt: now,
+        teamAName: 'Chennai Strikers',
+        teamAShort: 'CS',
+        teamALogo: '',
+        teamAColor: '#000',
+        teamBName: 'Mumbai Titans',
+        teamBShort: 'MT',
+        teamBLogo: '',
+        teamBColor: '#000',
+        currentInnings: 2,
+        targetScore: 180,
+        winner: 'Chennai Strikers won by 5 wickets',
+        tossSummary: 'Chennai Strikers won the toss',
+        lastSeq: 240,
+        updatedAt: now,
+      },
+      scoreboard: {
+        matchId: 'demo',
+        status: 'completed',
+        currentInnings: 2,
+        oversPerInnings: 20,
+        battingTeam: 'CS',
+        battingTeamName: 'Chennai Strikers',
+        bowlingTeam: 'MT',
+        bowlingTeamName: 'Mumbai Titans',
+        runs: 181,
+        wickets: 5,
+        legalBalls: 113,
+        overs: '18.5',
+        crr: 9.61,
+        rrr: 0,
+        targetScore: 180,
+        runsNeeded: 0,
+        ballsRemaining: 7,
+        striker: 'R. Gaikwad',
+        nonStriker: 'S. Yadav',
+        bowler: 'M. Pathirana',
+        partnershipRuns: 22,
+        partnershipBalls: 14,
+        extras: { wides: 2, noBalls: 0, byes: 0, legByes: 1, total: 3 },
+        recentBalls: [],
+        winner: 'Chennai Strikers won by 5 wickets',
+        lastSeq: 240,
+      },
+      innings: [],
+      playerStats: { batters: [], bowlers: [] },
+      allPlayerStats: { batters: [], bowlers: [] },
+      insights: {
+        matchId: 'demo',
+        winProbTeamA: 100,
+        winProbTeamB: 0,
+        projectedScore: 181,
+        factors: [],
+        highlights: [],
+      },
+      deliveries: [],
+      chatMessages: [],
+      leaderboard: [],
+      userPredictions: [
+        {
+          id: 1,
+          matchId: 'demo',
+          userId: 7,
+          innings: 2,
+          over: 18,
+          bucket: '11+',
+          actualRuns: 12,
+          pointsAwarded: 10,
+          isCorrect: true,
+          scoredAt: now,
+          createdAt: now,
+        },
+      ],
+      overProgression: [],
+    };
+  }
+
+  const completedUser: UserDTO = {
+    id: 7,
+    uid: 'test-user',
+    name: 'Test Fan',
+    email: 'fan@example.com',
+    role: 'fan',
+    favouriteTeams: ['CS'],
+    createdAt: '2026-12-26T22:00:00.000Z',
+  };
+
+  describe('Completed match UI states', () => {
+    it('shows match-completed prediction state and preserves historical predictions', () => {
+      const snapshot = createCompletedSnapshot();
+      const html = renderToStaticMarkup(
+        createElement(PredictionsPanel, {
+          snapshot,
+          user: completedUser,
+          onOpenAuth: () => {},
+          onPredictionSubmitted: () => {},
+        }),
+      );
+
+      assert.match(html, /Match completed/);
+      assert.match(html, /predictions are closed/);
+      assert.doesNotMatch(html, /Next over open|Submit Over|Sign In/);
+      assert.match(html, /Your Prediction History/);
+      assert.match(html, /11\+/);
+    });
+
+    it('keeps the completed scoreboard result and recent deliveries visible', () => {
+      const html = renderToStaticMarkup(
+        createElement(ScoreboardHero, {
+          snapshot: createCompletedSnapshot(),
+          wsStatus: 'live',
+          user: null,
+          adminBusy: false,
+          onSimulateBall: () => {},
+          onResetMatch: () => {},
+        }),
+      );
+
+      assert.match(html, /Match Completed/);
+      assert.match(html, /Chennai Strikers won by 5 wickets/);
+      assert.match(html, /Recent Deliveries/);
+      assert.doesNotMatch(html, /At the Crease|Current Bowler/);
+    });
+
+    it('does not advertise an open next over on the completed overview', () => {
+      const snapshot = createCompletedSnapshot();
+      const html = renderToStaticMarkup(
+        createElement(OverviewSection, {
+          matches: [],
+          snapshot,
+          user: null,
+          onNavigate: () => {},
+          onFavouritesUpdated: () => {},
+          onOpenAuth: () => {},
+        }),
+      );
+
+      assert.match(html, /Match completed · Predictions closed/);
+      assert.doesNotMatch(html, /Next over open/);
+    });
   });
 
   it('computes current and required run rates accurately', () => {

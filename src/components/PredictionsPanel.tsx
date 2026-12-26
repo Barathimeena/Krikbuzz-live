@@ -30,6 +30,7 @@ export function PredictionsPanel({
   onPredictionSubmitted,
 }: PredictionsPanelProps) {
   const { match, scoreboard, userPredictions, deliveries } = snapshot;
+  const isCompleted = match.status === 'completed';
   const maxLegalBalls = match.oversPerInnings * 6;
   const isInningsFinished =
     scoreboard.legalBalls >= maxLegalBalls || scoreboard.wickets >= 10;
@@ -43,6 +44,7 @@ export function PredictionsPanel({
       ? 1
       : Math.min(match.oversPerInnings, currentOverStarted + 1);
   const canPredictNextOver =
+    !isCompleted &&
     !isInningsFinished &&
     isPredictionOpenForOver(
       match.status,
@@ -130,7 +132,12 @@ export function PredictionsPanel({
         </div>
       </div>
 
-      {!user ? (
+      {isCompleted ? (
+        <div className="flex items-center gap-2.5 text-sm text-slate-300 py-3">
+          <Lock className="w-4 h-4 text-slate-400" />
+          <span>Match completed — predictions are closed.</span>
+        </div>
+      ) : !user ? (
         <div className="rounded-xl bg-[#070B14] border border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="text-sm font-medium text-white">Sign in to lock your prediction</div>

@@ -77,7 +77,9 @@ export function OverviewSection({
             Call the runs in the next over (0–5, 6–10, or 11+) before it begins to score up to 10 points.
           </p>
           <div className="font-mono tabular-nums text-xs text-emerald-400 mt-3">
-            Innings {snapshot.match.currentInnings} · Next over open
+            {snapshot.match.status === 'completed'
+              ? 'Match completed · Predictions closed'
+              : `Innings ${snapshot.match.currentInnings} · Next over open`}
           </div>
         </button>
 

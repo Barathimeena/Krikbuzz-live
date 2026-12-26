@@ -245,67 +245,71 @@ export function ScoreboardHero({
 
           {/* Right: Active Players on Crease & Recent Balls */}
           <div className="lg:col-span-5 lg:border-l lg:border-slate-800/80 lg:pl-7 space-y-5">
-            <div>
-              <div className="text-xs font-medium text-slate-400 mb-2.5">At the Crease</div>
-              <div className="space-y-2.5 text-sm">
-                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-800/60">
-                  <div className="min-w-0 truncate font-medium text-white">
-                    {scoreboard.striker} <span className="text-emerald-400">*</span>
+            {match.status !== 'completed' && (
+              <div>
+                <div className="text-xs font-medium text-slate-400 mb-2.5">At the Crease</div>
+                <div className="space-y-2.5 text-sm">
+                  <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-800/60">
+                    <div className="min-w-0 truncate font-medium text-white">
+                      {scoreboard.striker} <span className="text-emerald-400">*</span>
+                    </div>
+                    <div className="font-mono tabular-nums text-slate-200 whitespace-nowrap">
+                      {strikerStats?.runsScored ?? 0}
+                      <span className="text-slate-400 text-xs ml-1">
+                        ({strikerStats?.ballsFaced ?? 0})
+                      </span>
+                      <span className="text-slate-500 text-xs ml-2">
+                        SR {(strikerStats?.strikeRate ?? 0).toFixed(0)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="font-mono tabular-nums text-slate-200 whitespace-nowrap">
-                    {strikerStats?.runsScored ?? 0}
-                    <span className="text-slate-400 text-xs ml-1">
-                      ({strikerStats?.ballsFaced ?? 0})
-                    </span>
-                    <span className="text-slate-500 text-xs ml-2">
-                      SR {(strikerStats?.strikeRate ?? 0).toFixed(0)}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-800/60">
-                  <div className="min-w-0 truncate text-slate-300">
-                    {scoreboard.nonStriker}
-                  </div>
-                  <div className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
-                    {nonStrikerStats?.runsScored ?? 0}
-                    <span className="text-slate-400 text-xs ml-1">
-                      ({nonStrikerStats?.ballsFaced ?? 0})
-                    </span>
-                    <span className="text-slate-500 text-xs ml-2">
-                      SR {(nonStrikerStats?.strikeRate ?? 0).toFixed(0)}
-                    </span>
+                  <div className="flex items-center justify-between gap-3 py-1.5 border-b border-slate-800/60">
+                    <div className="min-w-0 truncate text-slate-300">
+                      {scoreboard.nonStriker}
+                    </div>
+                    <div className="font-mono tabular-nums text-slate-300 whitespace-nowrap">
+                      {nonStrikerStats?.runsScored ?? 0}
+                      <span className="text-slate-400 text-xs ml-1">
+                        ({nonStrikerStats?.ballsFaced ?? 0})
+                      </span>
+                      <span className="text-slate-500 text-xs ml-2">
+                        SR {(nonStrikerStats?.strikeRate ?? 0).toFixed(0)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <div className="text-xs font-medium text-slate-400">Current Bowler</div>
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <TeamLogo
-                    src={bowlingLogo}
-                    short={scoreboard.bowlingTeam}
-                    name={scoreboard.bowlingTeamName}
-                    size="sm"
-                    className="w-5 h-5 rounded"
-                  />
-                  <span>{scoreboard.bowlingTeam}</span>
+            {match.status !== 'completed' && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="text-xs font-medium text-slate-400">Current Bowler</div>
+                  <div className="flex items-center gap-2 text-xs text-slate-400">
+                    <TeamLogo
+                      src={bowlingLogo}
+                      short={scoreboard.bowlingTeam}
+                      name={scoreboard.bowlingTeamName}
+                      size="sm"
+                      className="w-5 h-5 rounded"
+                    />
+                    <span>{scoreboard.bowlingTeam}</span>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1.5 text-sm border-b border-slate-800/60">
+                  <span className="font-medium text-white truncate">{scoreboard.bowler}</span>
+                  <span className="font-mono tabular-nums text-slate-200 whitespace-nowrap">
+                    {bowlerStats?.wicketsTaken ?? 0}/{bowlerStats?.runsConceded ?? 0}
+                    <span className="text-slate-400 text-xs ml-1.5">
+                      ({bowlerStats?.overs ?? '0.0'})
+                    </span>
+                    <span className="text-slate-500 text-xs ml-2">
+                      Econ {(bowlerStats?.economy ?? 0).toFixed(2)}
+                    </span>
+                  </span>
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-3 py-1.5 text-sm border-b border-slate-800/60">
-                <span className="font-medium text-white truncate">{scoreboard.bowler}</span>
-                <span className="font-mono tabular-nums text-slate-200 whitespace-nowrap">
-                  {bowlerStats?.wicketsTaken ?? 0}/{bowlerStats?.runsConceded ?? 0}
-                  <span className="text-slate-400 text-xs ml-1.5">
-                    ({bowlerStats?.overs ?? '0.0'})
-                  </span>
-                  <span className="text-slate-500 text-xs ml-2">
-                    Econ {(bowlerStats?.economy ?? 0).toFixed(2)}
-                  </span>
-                </span>
-              </div>
-            </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between text-xs text-slate-400 mb-2.5">
