@@ -426,11 +426,17 @@ export async function getLeaderboard(matchId: string) {
   }
 }
 
-export async function getScoreboardForMatch(matchId: string): Promise<ScoreboardDTO | null> {
-  const [match] = await withDbRetry(
-    () => db.select().from(matches).where(eq(matches.id, matchId)).limit(1),
-    'getScoreboard_match',
-  );
+export async function getScoreboardForMatch(
+  matchId: string,
+  snapshotMatch?: typeof matches.$inferSelect,
+): Promise<ScoreboardDTO | null> {
+  const [loadedMatch] = snapshotMatch
+    ? [snapshotMatch]
+    : await withDbRetry(
+        () => db.select().from(matches).where(eq(matches.id, matchId)).limit(1),
+        'getScoreboard_match',
+      );
+  const match = loadedMatch;
   if (!match) return null;
 
   const [inn] = await withDbRetry(
@@ -633,7 +639,7 @@ export async function getMatchSnapshot(matchId: string, userId?: number) {
     const [match] = await db.select().from(matches).where(eq(matches.id, matchId)).limit(1);
     if (!match) return null;
 
-    const scoreboard = await getScoreboardForMatch(matchId);
+    const scoreboard = await getScoreboardForMatch(matchId, match);
     const inningsRows = await db
       .select()
       .from(innings)

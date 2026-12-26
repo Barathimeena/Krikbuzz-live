@@ -434,7 +434,7 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
 
   it('uses Gemini response when available', async () => {
     let called = false;
-    const answer = await answerMatchQuestion('What is the current score?', sampleMatchContext, {
+    const answer = await answerMatchQuestion('Who won the toss?', sampleMatchContext, {
       aiClient: {
         interactions: {
           create: async () => {
@@ -446,6 +446,24 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
     });
     assert.equal(called, true);
     assert.equal(answer, 'Mumbai Titans are 112/3 after 13.0 overs.');
+  });
+
+  it('answers current scoreboard questions from the active innings when Gemini returns a historical score', async () => {
+    let called = false;
+    const answer = await answerMatchQuestion('What is the current score?', sampleMatchContext, {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            called = true;
+            return { output_text: 'Chennai Strikers are 155/5 after 13.1 overs.' };
+          },
+        },
+      },
+    });
+
+    assert.equal(called, false);
+    assert.match(answer, /Mumbai Titans are 112\/3 in 13\.0\/20\.0 overs \(Innings 2/);
+    assert.doesNotMatch(answer, /155\/5|13\.1/);
   });
 
   it('falls back to stored match data on daily quota, rate limit, 503, missing client, or empty output', async () => {

@@ -899,6 +899,13 @@ export async function answerMatchQuestion(
   matchContext: Record<string, unknown>,
   options?: AnswerMatchQuestionOptions,
 ): Promise<string> {
+  // Score and innings status have one authoritative source: the active scoreboard.
+  // Historical innings remain available for history questions, but a model must
+  // not select an older innings when answering a current scoreboard question.
+  if (/\b(?:current\s+score|score|total|target|runs\s+needed|chasing|how\s+many\s+runs|batting|wickets?|run\s+rate|crr|rrr|required\s+rate|overs?|balls\s+remaining|current\s+innings)\b/i.test(question)) {
+    return answerMatchQuestionFromData(question, matchContext);
+  }
+
   const hasInjectedClient = options !== undefined && 'aiClient' in options;
   const ai = hasInjectedClient ? options.aiClient : getAiClient();
   if (!ai) {
