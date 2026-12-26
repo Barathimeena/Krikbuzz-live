@@ -69,6 +69,104 @@ export interface ScoreboardDTO {
   lastSeq: number;
 }
 
+type MatchRow = typeof matches.$inferSelect;
+type InningsRow = typeof innings.$inferSelect;
+type DeliveryRow = typeof deliveries.$inferSelect;
+
+function buildScoreboard(
+  match: MatchRow,
+  inn: InningsRow | undefined,
+  recentRows: DeliveryRow[],
+): ScoreboardDTO {
+  if (!inn) {
+    return {
+      matchId: match.id,
+      status: match.status,
+      currentInnings: match.currentInnings,
+      oversPerInnings: match.oversPerInnings,
+      battingTeam: match.teamAShort,
+      battingTeamName: match.teamAName,
+      bowlingTeam: match.teamBShort,
+      bowlingTeamName: match.teamBName,
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+      overs: '0.0',
+      crr: 0,
+      rrr: 0,
+      targetScore: match.targetScore,
+      runsNeeded: null,
+      ballsRemaining: match.oversPerInnings * 6,
+      striker: '-',
+      nonStriker: '-',
+      bowler: '-',
+      partnershipRuns: 0,
+      partnershipBalls: 0,
+      extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
+      recentBalls: [],
+      winner: match.winner,
+      lastSeq: match.lastSeq,
+    };
+  }
+
+  const battingName =
+    inn.battingTeam === match.teamAShort ? match.teamAName : match.teamBName;
+  const bowlingName =
+    inn.bowlingTeam === match.teamAShort ? match.teamAName : match.teamBName;
+  const maxBalls = match.oversPerInnings * 6;
+  const extrasTotal = inn.extrasWides + inn.extrasNoBalls + inn.extrasByes + inn.extrasLegByes;
+
+  return {
+    matchId: match.id,
+    status: match.status,
+    currentInnings: match.currentInnings,
+    oversPerInnings: match.oversPerInnings,
+    battingTeam: inn.battingTeam,
+    battingTeamName: battingName,
+    bowlingTeam: inn.bowlingTeam,
+    bowlingTeamName: bowlingName,
+    runs: inn.runs,
+    wickets: inn.wickets,
+    legalBalls: inn.legalBalls,
+    overs: formatOvers(inn.legalBalls),
+    crr: calculateCurrentRunRate(inn.runs, inn.legalBalls),
+    rrr: calculateRequiredRunRate(
+      match.targetScore,
+      inn.runs,
+      inn.legalBalls,
+      match.oversPerInnings,
+    ),
+    targetScore: match.targetScore,
+    runsNeeded:
+      match.targetScore && match.currentInnings === 2
+        ? Math.max(0, match.targetScore - inn.runs)
+        : null,
+    ballsRemaining: Math.max(0, maxBalls - inn.legalBalls),
+    striker: inn.striker,
+    nonStriker: inn.nonStriker,
+    bowler: inn.bowler,
+    partnershipRuns: inn.partnershipRuns,
+    partnershipBalls: inn.partnershipBalls,
+    extras: {
+      wides: inn.extrasWides,
+      noBalls: inn.extrasNoBalls,
+      byes: inn.extrasByes,
+      legByes: inn.extrasLegByes,
+      total: extrasTotal,
+    },
+    recentBalls: recentRows.reverse().map((r) => ({
+      seq: r.seq,
+      outcome: r.outcome,
+      totalRuns: r.totalRuns,
+      isLegal: r.isLegal,
+      isWicket: r.isWicket,
+      overLabel: `${r.over}.${r.ballInOver}`,
+    })),
+    winner: match.winner,
+    lastSeq: match.lastSeq,
+  };
+}
+
 export interface DeliveryDTO {
   id: number;
   matchId: string;
@@ -449,105 +547,59 @@ export async function getScoreboardForMatch(
     'getScoreboard_innings',
   );
 
-  if (!inn) {
-    return {
-      matchId: match.id,
-      status: match.status,
-      currentInnings: match.currentInnings,
-      oversPerInnings: match.oversPerInnings,
-      battingTeam: match.teamAShort,
-      battingTeamName: match.teamAName,
-      bowlingTeam: match.teamBShort,
-      bowlingTeamName: match.teamBName,
-      runs: 0,
-      wickets: 0,
-      legalBalls: 0,
-      overs: '0.0',
-      crr: 0,
-      rrr: 0,
-      targetScore: match.targetScore,
-      runsNeeded: null,
-      ballsRemaining: match.oversPerInnings * 6,
-      striker: '-',
-      nonStriker: '-',
-      bowler: '-',
-      partnershipRuns: 0,
-      partnershipBalls: 0,
-      extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
-      recentBalls: [],
-      winner: match.winner,
-      lastSeq: match.lastSeq,
-    };
-  }
+  const recentRows = inn
+    ? await withDbRetry(
+        () =>
+          db
+            .select()
+            .from(deliveries)
+            .where(and(eq(deliveries.matchId, matchId), eq(deliveries.innings, match.currentInnings)))
+            .orderBy(desc(deliveries.seq))
+            .limit(12),
+        'getScoreboard_recentBalls',
+      )
+    : [];
 
-  const recentRows = await withDbRetry(
+  return buildScoreboard(match, inn, recentRows);
+}
+
+export async function getAuthoritativeMatchScoreboard(matchId: string): Promise<{
+  match: MatchRow;
+  scoreboard: ScoreboardDTO;
+} | null> {
+  await ensureMatchesSeeded();
+
+  return withDbRetry(
     () =>
-      db
-        .select()
-        .from(deliveries)
-        .where(and(eq(deliveries.matchId, matchId), eq(deliveries.innings, match.currentInnings)))
-        .orderBy(desc(deliveries.seq))
-        .limit(12),
-    'getScoreboard_recentBalls',
+      withDbTransaction(async (tx) => {
+        await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`);
+
+        const [match] = await tx
+          .select()
+          .from(matches)
+          .where(eq(matches.id, matchId))
+          .limit(1);
+        if (!match) return null;
+
+        const [inn] = await tx
+          .select()
+          .from(innings)
+          .where(and(eq(innings.matchId, matchId), eq(innings.inningsNumber, match.currentInnings)))
+          .limit(1);
+
+        const recentRows = inn
+          ? await tx
+              .select()
+              .from(deliveries)
+              .where(and(eq(deliveries.matchId, matchId), eq(deliveries.innings, match.currentInnings)))
+              .orderBy(desc(deliveries.seq))
+              .limit(12)
+          : [];
+
+        return { match, scoreboard: buildScoreboard(match, inn, recentRows) };
+      }),
+    'getAuthoritativeMatchScoreboard',
   );
-
-  const battingName =
-    inn.battingTeam === match.teamAShort ? match.teamAName : match.teamBName;
-  const bowlingName =
-    inn.bowlingTeam === match.teamAShort ? match.teamAName : match.teamBName;
-
-  const maxBalls = match.oversPerInnings * 6;
-  const extrasTotal = inn.extrasWides + inn.extrasNoBalls + inn.extrasByes + inn.extrasLegByes;
-
-  return {
-    matchId: match.id,
-    status: match.status,
-    currentInnings: match.currentInnings,
-    oversPerInnings: match.oversPerInnings,
-    battingTeam: inn.battingTeam,
-    battingTeamName: battingName,
-    bowlingTeam: inn.bowlingTeam,
-    bowlingTeamName: bowlingName,
-    runs: inn.runs,
-    wickets: inn.wickets,
-    legalBalls: inn.legalBalls,
-    overs: formatOvers(inn.legalBalls),
-    crr: calculateCurrentRunRate(inn.runs, inn.legalBalls),
-    rrr: calculateRequiredRunRate(
-      match.targetScore,
-      inn.runs,
-      inn.legalBalls,
-      match.oversPerInnings,
-    ),
-    targetScore: match.targetScore,
-    runsNeeded:
-      match.targetScore && match.currentInnings === 2
-        ? Math.max(0, match.targetScore - inn.runs)
-        : null,
-    ballsRemaining: Math.max(0, maxBalls - inn.legalBalls),
-    striker: inn.striker,
-    nonStriker: inn.nonStriker,
-    bowler: inn.bowler,
-    partnershipRuns: inn.partnershipRuns,
-    partnershipBalls: inn.partnershipBalls,
-    extras: {
-      wides: inn.extrasWides,
-      noBalls: inn.extrasNoBalls,
-      byes: inn.extrasByes,
-      legByes: inn.extrasLegByes,
-      total: extrasTotal,
-    },
-    recentBalls: recentRows.reverse().map((r) => ({
-      seq: r.seq,
-      outcome: r.outcome,
-      totalRuns: r.totalRuns,
-      isLegal: r.isLegal,
-      isWicket: r.isWicket,
-      overLabel: `${r.over}.${r.ballInOver}`,
-    })),
-    winner: match.winner,
-    lastSeq: match.lastSeq,
-  };
 }
 
 export async function getFormattedPlayerStats(matchId: string, inningsNumber?: number) {

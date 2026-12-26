@@ -40,11 +40,13 @@ import {
   clearCommentaryQueue,
   enqueueBallCommentary,
   generateInningsHighlights,
+  isCurrentScoreboardQuestion,
   moderateChatMessage,
 } from './src/lib/gemini.ts';
 import {
   createFreshDemoMatch,
   ensureMatchesSeeded,
+  getAuthoritativeMatchScoreboard,
   getBallsSince,
   getLeaderboard,
   getMatchesList,
@@ -788,6 +790,21 @@ app.post('/api/matches/:id/ask', async (req: Request, res: Response) => {
   }
 
   try {
+    if (isCurrentScoreboardQuestion(parsed.data.question)) {
+      const authoritative = await getAuthoritativeMatchScoreboard(matchId);
+      if (!authoritative) {
+        res.status(404).json({ error: 'Match not found.' });
+        return;
+      }
+
+      const answer = await answerMatchQuestion(parsed.data.question, {
+        status: authoritative.match.status,
+        scoreboard: authoritative.scoreboard,
+      });
+      res.json({ answer });
+      return;
+    }
+
     const snapshot = await getMatchSnapshot(matchId);
     if (!snapshot) {
       res.status(404).json({ error: 'Match not found.' });
