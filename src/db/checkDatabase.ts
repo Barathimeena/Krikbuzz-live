@@ -1,23 +1,18 @@
 import 'dotenv/config';
 import { closePool, pool, validateDatabaseSchema } from './index.ts';
 
-const requiredRuntimeVariables = [
-  'SQL_HOST',
-  'SQL_DB_NAME',
-  'SQL_USER',
-  'SQL_PASSWORD',
-] as const;
+if (!process.env['DATABASE_URL']?.trim()) {
+  const requiredRuntimeVariables = [
+    'SQL_HOST',
+    'SQL_DB_NAME',
+    'SQL_USER',
+    'SQL_PASSWORD',
+  ] as const;
 
-const requiredMigrationVariables = [
-  'SQL_HOST',
-  'SQL_DB_NAME',
-  'SQL_ADMIN_USER',
-  'SQL_ADMIN_PASSWORD',
-] as const;
-
-for (const name of [...requiredRuntimeVariables, ...requiredMigrationVariables]) {
-  if (!process.env[name]?.trim()) {
-    throw new Error(`${name} must be set in environment variables.`);
+  for (const name of requiredRuntimeVariables) {
+    if (!process.env[name]?.trim()) {
+      throw new Error(`${name} must be set in environment variables.`);
+    }
   }
 }
 

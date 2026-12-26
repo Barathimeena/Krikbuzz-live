@@ -169,24 +169,40 @@ function attachClientErrorHandler(client: PoolClient): void {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    const sqlHost = process.env['SQL_HOST'];
-    const isUnixSocket = Boolean(sqlHost && (sqlHost.startsWith('/') || sqlHost.startsWith('\\\\')));
-    const isLocalTcpHost = sqlHost === 'localhost' || sqlHost === '127.0.0.1' || sqlHost === '::1';
+    const databaseUrl = process.env['DATABASE_URL'];
 
-    global._postgresPool = new Pool({
-      host: sqlHost,
-      user: process.env['SQL_USER'],
-      password: process.env['SQL_PASSWORD'],
-      database: process.env['SQL_DB_NAME'],
-      ssl: isUnixSocket || isLocalTcpHost ? false : { rejectUnauthorized: false },
-      max: 8,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 15_000,
-      query_timeout: 20_000,
-      maxLifetimeSeconds: CONNECTION_MAX_LIFETIME_SEC,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 5_000,
-    });
+    if (databaseUrl) {
+      global._postgresPool = new Pool({
+        connectionString: databaseUrl,
+        ssl: { rejectUnauthorized: false },
+        max: 8,
+        idleTimeoutMillis: 10_000,
+        connectionTimeoutMillis: 15_000,
+        query_timeout: 20_000,
+        maxLifetimeSeconds: CONNECTION_MAX_LIFETIME_SEC,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 5_000,
+      });
+    } else {
+      const sqlHost = process.env['SQL_HOST'];
+      const isUnixSocket = Boolean(sqlHost && (sqlHost.startsWith('/') || sqlHost.startsWith('\\')));
+      const isLocalTcpHost = sqlHost === 'localhost' || sqlHost === '127.0.0.1' || sqlHost === '::1';
+
+      global._postgresPool = new Pool({
+        host: sqlHost,
+        user: process.env['SQL_USER'],
+        password: process.env['SQL_PASSWORD'],
+        database: process.env['SQL_DB_NAME'],
+        ssl: isUnixSocket || isLocalTcpHost ? false : { rejectUnauthorized: false },
+        max: 8,
+        idleTimeoutMillis: 10_000,
+        connectionTimeoutMillis: 15_000,
+        query_timeout: 20_000,
+        maxLifetimeSeconds: CONNECTION_MAX_LIFETIME_SEC,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 5_000,
+      });
+    }
   }
 
   if (!global._postgresPoolErrorBound && global._postgresPool) {
