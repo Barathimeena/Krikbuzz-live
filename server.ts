@@ -1135,15 +1135,7 @@ process.on('uncaughtException', (err) => {
   }
 });
 
-void validateDatabaseSchema()
-  .then(() => {
-    console.log('Database schema validated successfully.');
-    startServer().catch((err) => {
-      console.error('Fatal server startup error:', err);
-      process.exit(1);
-    });
-  })
-  .catch((err) => {
-    console.error('Database schema validation failed:', err);
-    process.exit(1);
-  });
+startServer().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});
