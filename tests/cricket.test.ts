@@ -18,6 +18,7 @@ import { answerMatchQuestionFromData } from '../src/lib/askMatchFallback.ts';
 import {
   answerMatchQuestion,
   enqueueBallCommentary,
+  isCurrentScoreboardQuestion,
   moderateChatMessage,
   parseGeminiError,
 } from '../src/lib/gemini.ts';
@@ -474,6 +475,75 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
     assert.equal(scoreboard['currentInnings'], 2);
     assert.match(answer, /Mumbai Titans are 112\/3/);
     assert.match(answer, /Innings 2/);
+  });
+
+  it('uses the latest authoritative scoreboard as it advances across successive snapshots', async () => {
+    const snapshots = [
+      { runs: 29, wickets: 2, legalBalls: 21, overs: '3.3', crr: 8.29 },
+      { runs: 91, wickets: 3, legalBalls: 39, overs: '6.3', crr: 14 },
+      { runs: 121, wickets: 4, legalBalls: 55, overs: '9.1', crr: 13.2 },
+    ];
+
+    const questions = [
+      { question: 'What is the current score?', value: (s: (typeof snapshots)[number]) => `${s.runs}/${s.wickets}` },
+      { question: 'What is the current run rate?', value: (s: (typeof snapshots)[number]) => s.crr.toFixed(2) },
+      { question: 'How many wickets have fallen?', value: (s: (typeof snapshots)[number]) => `${s.wickets} wickets` },
+      { question: 'What is the current over?', value: (s: (typeof snapshots)[number]) => s.overs },
+    ];
+
+    for (const { question, value } of questions) {
+      assert.equal(isCurrentScoreboardQuestion(question), true);
+      let geminiCalled = false;
+
+      for (const snapshot of snapshots) {
+        const context = {
+          status: 'live',
+          scoreboard: {
+            matchId: 'demo',
+            status: 'live',
+            currentInnings: 1,
+            oversPerInnings: 10,
+            battingTeam: 'MM',
+            battingTeamName: 'Mumbai Mavericks',
+            bowlingTeam: 'CC',
+            bowlingTeamName: 'Chennai Chargers',
+            runs: snapshot.runs,
+            wickets: snapshot.wickets,
+            legalBalls: snapshot.legalBalls,
+            overs: snapshot.overs,
+            crr: snapshot.crr,
+            rrr: 0,
+            targetScore: null,
+            runsNeeded: null,
+            ballsRemaining: 60 - snapshot.legalBalls,
+            striker: '-',
+            nonStriker: '-',
+            bowler: '-',
+            partnershipRuns: 0,
+            partnershipBalls: 0,
+            extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0, total: 0 },
+            recentBalls: [],
+            winner: null,
+            lastSeq: snapshot.legalBalls,
+          },
+        };
+
+        const answer = await answerMatchQuestion(question, context, {
+          aiClient: {
+            interactions: {
+              create: async () => {
+                geminiCalled = true;
+                return { output_text: 'stale Gemini answer' };
+              },
+            },
+          },
+        });
+
+        assert.match(answer, new RegExp(value(snapshot).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      }
+
+      assert.equal(geminiCalled, false);
+    }
   });
 
   it('falls back to stored match data on daily quota, rate limit, 503, missing client, or empty output', async () => {

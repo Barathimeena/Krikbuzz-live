@@ -938,6 +938,13 @@ export interface AnswerMatchQuestionOptions {
   } | null;
 }
 
+const CURRENT_SCOREBOARD_QUESTION_PATTERN =
+  /\b(?:current\s+score|score|total|target|runs\s+needed|chasing|how\s+many\s+runs|batting|wickets?|run\s+rate|crr|rrr|required\s+rate|overs?|balls\s+remaining|current\s+innings)\b/i;
+
+export function isCurrentScoreboardQuestion(question: string): boolean {
+  return CURRENT_SCOREBOARD_QUESTION_PATTERN.test(question);
+}
+
 export async function answerMatchQuestion(
   question: string,
   matchContext: Record<string, unknown>,
@@ -946,7 +953,7 @@ export async function answerMatchQuestion(
   // Score and innings status have one authoritative source: the active scoreboard.
   // Historical innings remain available for history questions, but a model must
   // not select an older innings when answering a current scoreboard question.
-  if (/\b(?:current\s+score|score|total|target|runs\s+needed|chasing|how\s+many\s+runs|batting|wickets?|run\s+rate|crr|rrr|required\s+rate|overs?|balls\s+remaining|current\s+innings)\b/i.test(question)) {
+  if (isCurrentScoreboardQuestion(question)) {
     return answerMatchQuestionFromData(question, matchContext);
   }
 
