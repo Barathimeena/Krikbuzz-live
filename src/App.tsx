@@ -104,6 +104,8 @@ export default function App() {
 
   // WebSocket connection with automatic reconnection & missed-ball replay
   useEffect(() => {
+    if (loading) return;
+
     let disposed = false;
     let attempt = 0;
 
@@ -302,7 +304,7 @@ export default function App() {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, [fetchInitialData, showToast]);
+  }, [fetchInitialData, loading, showToast]);
 
   const handleAuthenticated = useCallback(
     async (token: string, nextUser: UserDTO) => {

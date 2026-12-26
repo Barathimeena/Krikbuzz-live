@@ -33,6 +33,7 @@ export function ChatPanel({
     message: string;
   } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -45,8 +46,9 @@ export function ChatPanel({
       return;
     }
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || sendingRef.current) return;
 
+    sendingRef.current = true;
     setError(null);
     setSending(true);
     try {
@@ -77,6 +79,7 @@ export function ChatPanel({
         });
       }
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }

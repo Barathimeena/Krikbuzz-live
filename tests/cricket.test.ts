@@ -18,6 +18,7 @@ import { answerMatchQuestionFromData } from '../src/lib/askMatchFallback.ts';
 import {
   answerMatchQuestion,
   enqueueBallCommentary,
+  moderateChatMessage,
   parseGeminiError,
 } from '../src/lib/gemini.ts';
 import {
@@ -466,6 +467,15 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
     assert.doesNotMatch(answer, /155\/5|13\.1/);
   });
 
+  it('keeps the homepage scoreboard and Ask the Match on the same active innings', () => {
+    const scoreboard = sampleMatchContext['scoreboard'] as Record<string, unknown>;
+    const answer = answerMatchQuestionFromData('What is the current score?', sampleMatchContext);
+
+    assert.equal(scoreboard['currentInnings'], 2);
+    assert.match(answer, /Mumbai Titans are 112\/3/);
+    assert.match(answer, /Innings 2/);
+  });
+
   it('falls back to stored match data on daily quota, rate limit, 503, missing client, or empty output', async () => {
     const quotaError = Object.assign(
       new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
@@ -587,6 +597,72 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
       answerMatchQuestionFromData('What is the match status?', upcomingContext),
       /upcoming/i,
     );
+  });
+});
+
+describe('Chat moderation', () => {
+  it('allows clean messages after successful Gemini moderation', async () => {
+    const result = await moderateChatMessage('Great shot!', {
+      aiClient: {
+        interactions: {
+          create: async () =>
+            ({ output_text: JSON.stringify({ allowed: true, reason: 'Safe sports chat.' }) }),
+        },
+      },
+    });
+
+    assert.deepEqual(result, { allowed: true });
+  });
+
+  it('rejects inappropriate messages with HTTP 422 semantics', async () => {
+    const result = await moderateChatMessage('Bad message', {
+      aiClient: {
+        interactions: {
+          create: async () =>
+            ({ output_text: JSON.stringify({ allowed: false, reason: 'Abusive language.' }) }),
+        },
+      },
+    });
+
+    assert.equal(result.allowed, false);
+    assert.equal(result.statusCode, 422);
+    assert.equal(result.unavailable, false);
+  });
+
+  it('fails closed with HTTP 503 when moderation is unavailable', async () => {
+    const result = await moderateChatMessage('Great shot!', {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            throw Object.assign(new Error('Service UNAVAILABLE'), { status: 503 });
+          },
+        },
+      },
+    });
+
+    assert.equal(result.allowed, false);
+    assert.equal(result.statusCode, 503);
+    assert.equal(result.unavailable, true);
+  });
+
+  it('reports a clear retry reason when Gemini quota is exhausted', async () => {
+    const result = await moderateChatMessage('Great shot!', {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            throw Object.assign(
+              new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
+              { status: 429 },
+            );
+          },
+        },
+      },
+    });
+
+    assert.equal(result.allowed, false);
+    assert.equal(result.statusCode, 503);
+    assert.match(result.reason ?? '', /quota is exhausted/i);
+    assert.match(result.reason ?? '', /retry/i);
   });
 });
 

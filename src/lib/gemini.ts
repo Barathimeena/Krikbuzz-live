@@ -45,6 +45,8 @@ export interface ModerationResult {
 
 const MODERATION_UNAVAILABLE_REASON =
   'Chat moderation is temporarily unavailable. Please try again shortly.';
+const MODERATION_QUOTA_REASON =
+  'Chat moderation quota is exhausted. Please retry after the Gemini quota resets.';
 
 const LOCAL_ABUSE_PATTERNS = [
   /\b(fuck|fucking|fucker|shit|bullshit|bastard|bitch|asshole|arsehole|dickhead|idiot|stupid\s+idiot|moron|cunt|slur|motherfucker|nigger|faggot|retard|whore|slut|kill\s+yourself|kys|die\s+loser|go\s+die)\b/i,
@@ -146,6 +148,18 @@ function unavailableModerationResult(reason = MODERATION_UNAVAILABLE_REASON): Mo
     statusCode: 503,
     unavailable: true,
   };
+}
+
+function moderationUnavailableReason(state: CooldownState): string {
+  if (!isCoolingDown(state)) return MODERATION_UNAVAILABLE_REASON;
+
+  const waitSec = Math.max(1, Math.ceil((state.cooldownUntil - Date.now()) / 1000));
+  const waitLabel =
+    waitSec >= 60 ? `${Math.ceil(waitSec / 60)} minute(s)` : `${waitSec} second(s)`;
+
+  return state.dailyQuotaExhausted
+    ? `${MODERATION_QUOTA_REASON} Retry in about ${waitLabel}.`
+    : MODERATION_UNAVAILABLE_REASON;
 }
 
 /**
@@ -570,7 +584,10 @@ const moderationGate = createRequestGate({
   minIntervalMs: MODERATION_MIN_INTERVAL_MS,
   maxPending: MODERATION_MAX_PENDING,
   busyMessage: MODERATION_UNAVAILABLE_REASON,
-  cooldownMessage: () => MODERATION_UNAVAILABLE_REASON,
+  cooldownMessage: (waitLabel, isDaily) =>
+    isDaily
+      ? `${MODERATION_QUOTA_REASON} Retry in about ${waitLabel}.`
+      : MODERATION_UNAVAILABLE_REASON,
 });
 
 const askGate = createRequestGate({
@@ -838,20 +855,47 @@ export async function generateBallCommentary(
   }
 }
 
-export async function moderateChatMessage(text: string): Promise<ModerationResult> {
+export interface ModerateChatMessageOptions {
+  /** Optional client override for deterministic tests without live network calls. */
+  aiClient?: {
+    interactions: {
+      create: (params: Record<string, unknown>) => Promise<{ output_text?: string }>;
+    };
+  } | null;
+}
+
+export async function moderateChatMessage(
+  text: string,
+  options?: ModerateChatMessageOptions,
+): Promise<ModerationResult> {
   const trimmed = text.trim();
   const localCheck = applyFallbackModerationPolicy(trimmed);
   if (!localCheck.allowed) {
     return localCheck;
   }
 
-  const ai = getAiClient();
-  if (!ai || isCoolingDown(moderationState)) {
-    return unavailableModerationResult();
+  const hasInjectedClient = options !== undefined && 'aiClient' in options;
+  const ai = hasInjectedClient ? options.aiClient : getAiClient();
+  const state = hasInjectedClient ? createCooldownState() : moderationState;
+  const gate = hasInjectedClient
+    ? createRequestGate({
+        state,
+        minIntervalMs: 0,
+        maxPending: 1,
+        busyMessage: MODERATION_UNAVAILABLE_REASON,
+        cooldownMessage: (waitLabel, isDaily) =>
+          isDaily
+            ? `${MODERATION_QUOTA_REASON} Retry in about ${waitLabel}.`
+            : MODERATION_UNAVAILABLE_REASON,
+      })
+    : moderationGate;
+
+  if (!ai || isCoolingDown(state)) {
+    return unavailableModerationResult(moderationUnavailableReason(state));
   }
 
   try {
-    return await moderationGate.run(async () => {
+    return await gate.run(async () => {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction:
@@ -873,15 +917,15 @@ export async function moderateChatMessage(text: string): Promise<ModerationResul
         store: false,
       });
 
-      recordSuccess(moderationState);
+      recordSuccess(state);
       return parseModerationResponse(interaction.output_text);
     });
   } catch (error) {
     if (error instanceof GateBusyError || error instanceof GateCooldownError) {
       return unavailableModerationResult(error.message);
     }
-    recordFailure(moderationState, 'moderation', error);
-    return unavailableModerationResult();
+    recordFailure(state, 'moderation', error);
+    return unavailableModerationResult(moderationUnavailableReason(state));
   }
 }
 
