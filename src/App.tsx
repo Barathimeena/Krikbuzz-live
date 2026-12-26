@@ -53,6 +53,7 @@ export default function App() {
   const [wsStatus, setWsStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
   const [adminBusy, setAdminBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [matchResetKey, setMatchResetKey] = useState(0);
 
   const lastSeqRef = useRef<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
@@ -276,6 +277,7 @@ export default function App() {
             showToast(msg.winner);
           } else if (msg.type === 'match_reset') {
             lastSeqRef.current = 0;
+            setMatchResetKey((key) => key + 1);
             showToast('New live match started');
             void fetchInitialData();
           }
@@ -565,7 +567,11 @@ export default function App() {
                     />
                   </div>
                   <div className="lg:col-span-5 space-y-6">
-                    <AskMatchPanel matchId={snapshot.match.id} />
+                    <AskMatchPanel
+                      key={`${DEMO_MATCH_ID}:${matchResetKey}`}
+                      matchId={DEMO_MATCH_ID}
+                      matchResetKey={matchResetKey}
+                    />
                   </div>
                 </div>
               </>
@@ -588,7 +594,11 @@ export default function App() {
                     onOpenAuth={() => setAuthModalOpen(true)}
                     onMessageSent={handleChatMessageSent}
                   />
-                  <AskMatchPanel matchId={snapshot.match.id} />
+                  <AskMatchPanel
+                    key={`${DEMO_MATCH_ID}:${matchResetKey}`}
+                    matchId={DEMO_MATCH_ID}
+                    matchResetKey={matchResetKey}
+                  />
                 </div>
               </div>
             )}

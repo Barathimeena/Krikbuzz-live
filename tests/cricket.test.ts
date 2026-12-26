@@ -27,6 +27,10 @@ import {
   getRovingButtonIndex,
   shouldCloseOnEscape,
 } from '../src/lib/a11y.ts';
+import {
+  getAskConversationKey,
+  shouldClearAskHistory,
+} from '../src/lib/askMatchHistory.ts';
 
 describe('Cricket scoring & over calculations', () => {
   it('formats overs from legal balls only', () => {
@@ -546,6 +550,29 @@ describe('Ask the Match deterministic DB-backed fallback', () => {
     }
   });
 
+  it('routes current-bowler questions to the verified active scoreboard', () => {
+    assert.equal(isCurrentScoreboardQuestion('Who is bowling right now?'), true);
+    const answer = answerMatchQuestionFromData('Who is bowling right now?', {
+      status: 'live',
+      scoreboard: {
+        ...(sampleMatchContext['scoreboard'] as Record<string, unknown>),
+        bowler: 'M. Pathirana',
+        bowlingTeamName: 'Mumbai Titans',
+      },
+    });
+    assert.match(answer, /M\. Pathirana/);
+    assert.match(answer, /currently bowling/);
+  });
+
+  it('returns unavailable instead of historical statistics when current data is missing', () => {
+    const answer = answerMatchQuestionFromData('Who is bowling right now?', {
+      status: 'live',
+      scoreboard: null,
+    });
+    assert.match(answer, /unavailable/i);
+    assert.doesNotMatch(answer, /M\. Pathirana|Mumbai Titans/);
+  });
+
   it('falls back to stored match data on daily quota, rate limit, 503, missing client, or empty output', async () => {
     const quotaError = Object.assign(
       new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
@@ -733,6 +760,25 @@ describe('Chat moderation', () => {
     assert.equal(result.statusCode, 503);
     assert.match(result.reason ?? '', /quota is exhausted/i);
     assert.match(result.reason ?? '', /retry/i);
+  });
+});
+
+describe('Ask the Match conversation scope', () => {
+  it('clears stale history when the demo match resets', () => {
+    const beforeReset = getAskConversationKey('demo', 0);
+    const afterReset = getAskConversationKey('demo', 1);
+    assert.equal(shouldClearAskHistory(beforeReset, afterReset), true);
+  });
+
+  it('separates history for mismatched match IDs', () => {
+    const demoKey = getAskConversationKey('demo', 0);
+    const otherKey = getAskConversationKey('upcoming-mt-br', 0);
+    assert.equal(shouldClearAskHistory(demoKey, otherKey), true);
+  });
+
+  it('keeps history stable for the same active match and reset generation', () => {
+    const key = getAskConversationKey('demo', 3);
+    assert.equal(shouldClearAskHistory(key, key), false);
   });
 });
 

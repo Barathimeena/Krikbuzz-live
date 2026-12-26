@@ -44,6 +44,7 @@ import {
   moderateChatMessage,
 } from './src/lib/gemini.ts';
 import {
+  ActiveScoreboardUnavailableError,
   createFreshDemoMatch,
   ensureMatchesSeeded,
   getAuthoritativeMatchScoreboard,
@@ -881,6 +882,10 @@ app.post('/api/matches/:id/ask', async (req: Request, res: Response) => {
     const answer = await answerMatchQuestion(parsed.data.question, context);
     res.json({ answer });
   } catch (error) {
+    if (error instanceof ActiveScoreboardUnavailableError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     const msg = error instanceof Error ? error.message : 'Unable to answer question right now.';
     res.status(502).json({ error: msg });
   }

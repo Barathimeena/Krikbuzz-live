@@ -69,6 +69,13 @@ export interface ScoreboardDTO {
   lastSeq: number;
 }
 
+export class ActiveScoreboardUnavailableError extends Error {
+  constructor(matchId: string) {
+    super(`Current scoreboard is unavailable for match ${matchId}.`);
+    this.name = 'ActiveScoreboardUnavailableError';
+  }
+}
+
 type MatchRow = typeof matches.$inferSelect;
 type InningsRow = typeof innings.$inferSelect;
 type DeliveryRow = typeof deliveries.$inferSelect;
@@ -586,6 +593,9 @@ export async function getAuthoritativeMatchScoreboard(matchId: string): Promise<
           .from(innings)
           .where(and(eq(innings.matchId, matchId), eq(innings.inningsNumber, match.currentInnings)))
           .limit(1);
+        if (!inn) {
+          throw new ActiveScoreboardUnavailableError(matchId);
+        }
 
         const recentRows = inn
           ? await tx

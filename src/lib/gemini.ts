@@ -939,7 +939,7 @@ export interface AnswerMatchQuestionOptions {
 }
 
 const CURRENT_SCOREBOARD_QUESTION_PATTERN =
-  /\b(?:current\s+score|score|total|target|runs\s+needed|chasing|how\s+many\s+runs|batting|wickets?|run\s+rate|crr|rrr|required\s+rate|overs?|balls\s+remaining|current\s+innings)\b/i;
+  /\b(?:current\s+score|score|total|target|runs\s+needed|chasing|how\s+many\s+runs|batting|wickets?|run\s+rate|crr|rrr|required\s+rate|overs?|balls\s+remaining|current\s+innings|current\s+bowler|who\s+is\s+bowling|bowling\s+right\s+now|active\s+bowler)\b/i;
 
 export function isCurrentScoreboardQuestion(question: string): boolean {
   return CURRENT_SCOREBOARD_QUESTION_PATTERN.test(question);

@@ -1,9 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Send, Loader2, AlertCircle } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
+import {
+  getAskConversationKey,
+  shouldClearAskHistory,
+} from '../lib/askMatchHistory.ts';
 
 interface AskMatchPanelProps {
   matchId: string;
+  matchResetKey?: number;
 }
 
 interface QAEntry {
@@ -20,24 +25,43 @@ const SUGGESTIONS = [
   'Which player has the highest strike rate?',
 ];
 
-export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
+const WELCOME_ENTRY: QAEntry = {
+  id: 'welcome',
+  question: 'What can I ask?',
+  answer:
+    'Ask anything about the live score, run rate, wickets, top batter, bowling figures, or chase target. Every answer uses verified match records only.',
+};
+
+export function AskMatchPanel({ matchId, matchResetKey = 0 }: AskMatchPanelProps) {
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<QAEntry[]>([
-    {
-      id: 'welcome',
-      question: 'What can I ask?',
-      answer:
-        'Ask anything about the live score, run rate, wickets, top batter, bowling figures, or chase target. Every answer uses verified match records only.',
-    },
-  ]);
+  const [history, setHistory] = useState<QAEntry[]>([WELCOME_ENTRY]);
+  const conversationKey = getAskConversationKey(matchId, matchResetKey);
+  const previousConversationKeyRef = useRef(conversationKey);
+  const requestScopeRef = useRef(0);
+
+  useEffect(() => {
+    if (
+      !shouldClearAskHistory(previousConversationKeyRef.current, conversationKey)
+    ) {
+      return;
+    }
+
+    previousConversationKeyRef.current = conversationKey;
+    requestScopeRef.current += 1;
+    setHistory([WELCOME_ENTRY]);
+    setQuestion('');
+    setError(null);
+    setLoading(false);
+  }, [conversationKey]);
 
   async function askQuestion(q: string) {
     const trimmed = q.trim();
     if (!trimmed || loading) return;
     setError(null);
     setLoading(true);
+    const requestScope = requestScopeRef.current;
     try {
       const res = await apiRequest<{ answer: string }>(
         `/api/matches/${encodeURIComponent(matchId)}/ask`,
@@ -46,15 +70,19 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
           body: JSON.stringify({ question: trimmed }),
         },
       );
+      if (requestScope !== requestScopeRef.current) return;
       setHistory((prev) => [
         ...prev,
         { id: `${Date.now()}`, question: trimmed, answer: res.answer },
       ]);
       setQuestion('');
     } catch (err) {
+      if (requestScope !== requestScopeRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to reach Ask the Match.');
     } finally {
-      setLoading(false);
+      if (requestScope === requestScopeRef.current) {
+        setLoading(false);
+      }
     }
   }
 
