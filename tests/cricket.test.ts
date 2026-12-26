@@ -448,6 +448,29 @@ describe('Backend stability safeguards', () => {
     assert.equal(unavailable.isServiceUnavailable, true);
   });
 
+  it('uses an explicit Gemini 876-minute retry delay for daily quota cooldown', () => {
+    const parsed = parseGeminiError({
+      status: 429,
+      message: 'RESOURCE_EXHAUSTED',
+      details: [{ retryDelay: '876m' }],
+    });
+
+    assert.equal(parsed.isDailyQuota, true);
+    assert.equal(parsed.retryAfterMs, 876 * 60 * 1000);
+  });
+
+  it('uses an explicit Gemini reset timestamp instead of inventing a shorter cooldown', () => {
+    const resetAt = new Date(Date.now() + 876 * 60 * 1000).toISOString();
+    const parsed = parseGeminiError({
+      status: 429,
+      message: 'RESOURCE_EXHAUSTED',
+      details: [{ resetTime: resetAt }],
+    });
+
+    assert.equal(parsed.isDailyQuota, true);
+    assert.equal(parsed.resetAtMs, Date.parse(resetAt));
+  });
+
   it('delivers immediate English and Tamil fallback commentary without blocking', () => {
     const originalKey = process.env['GEMINI_API_KEY'];
     delete process.env['GEMINI_API_KEY'];
@@ -919,6 +942,80 @@ describe('Chat moderation', () => {
     assert.equal(result.statusCode, 503);
     assert.match(result.reason ?? '', /quota is exhausted/i);
     assert.match(result.reason ?? '', /retry/i);
+  });
+
+  it('avoids repeated Gemini calls during quota cooldown and recovers after expiry', async () => {
+    let calls = 0;
+    const state = {
+      cooldownUntil: 0,
+      consecutiveFailures: 0,
+      dailyQuotaExhausted: false,
+      lastLogAt: 0,
+      lastRequestAt: 0,
+    };
+    const aiClient = {
+      interactions: {
+        create: async () => {
+          calls += 1;
+          if (calls === 1) {
+            throw Object.assign(
+              new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
+              { status: 429, details: [{ retryDelay: '876m' }] },
+            );
+          }
+          return { output_text: JSON.stringify({ allowed: true, reason: 'Safe.' }) };
+        },
+      },
+    };
+
+    const exhausted = await moderateChatMessage('Great shot!', {
+      aiClient,
+      state,
+    });
+    assert.equal(exhausted.allowed, false);
+    assert.equal(exhausted.statusCode, 503);
+    assert.match(exhausted.reason ?? '', /876 minute\(s\)/);
+
+    const blocked = await moderateChatMessage('Great shot!', {
+      aiClient,
+      state,
+    });
+    assert.equal(blocked.allowed, false);
+    assert.equal(calls, 1);
+
+    state.cooldownUntil = Date.now() - 1;
+    const recovered = await moderateChatMessage('Great shot!', {
+      aiClient,
+      state,
+    });
+    assert.deepEqual(recovered, { allowed: true });
+    assert.equal(calls, 2);
+  });
+
+  it('labels a quota cooldown as conservative when no reset hint is supplied', async () => {
+    const state = {
+      cooldownUntil: 0,
+      consecutiveFailures: 0,
+      dailyQuotaExhausted: false,
+      lastLogAt: 0,
+      lastRequestAt: 0,
+    };
+    const result = await moderateChatMessage('Great shot!', {
+      aiClient: {
+        interactions: {
+          create: async () => {
+            throw Object.assign(
+              new Error('Quota exceeded for metric: requests per day, limit: 0, PerDay'),
+              { status: 429 },
+            );
+          },
+        },
+      },
+      state,
+    });
+
+    assert.equal(result.allowed, false);
+    assert.match(result.reason ?? '', /conservative estimate/);
   });
 });
 

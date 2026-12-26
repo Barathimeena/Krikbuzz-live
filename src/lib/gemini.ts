@@ -157,9 +157,11 @@ function moderationUnavailableReason(state: CooldownState): string {
   const waitLabel =
     waitSec >= 60 ? `${Math.ceil(waitSec / 60)} minute(s)` : `${waitSec} second(s)`;
 
-  return state.dailyQuotaExhausted
-    ? `${MODERATION_QUOTA_REASON} Retry in about ${waitLabel}.`
-    : MODERATION_UNAVAILABLE_REASON;
+  if (!state.dailyQuotaExhausted) return MODERATION_UNAVAILABLE_REASON;
+
+  return state.cooldownSource === 'fallback'
+    ? `${MODERATION_QUOTA_REASON} Exact reset time unavailable; retry in about ${waitLabel} (conservative estimate).`
+    : `${MODERATION_QUOTA_REASON} Retry in about ${waitLabel}.`;
 }
 
 /**
@@ -213,6 +215,7 @@ interface CooldownState {
   dailyQuotaExhausted: boolean;
   lastLogAt: number;
   lastRequestAt: number;
+  cooldownSource?: 'api-reset' | 'api-retry-delay' | 'fallback';
 }
 
 function createCooldownState(): CooldownState {
@@ -222,6 +225,7 @@ function createCooldownState(): CooldownState {
     dailyQuotaExhausted: false,
     lastLogAt: 0,
     lastRequestAt: 0,
+    cooldownSource: undefined,
   };
 }
 
@@ -421,6 +425,7 @@ function isCoolingDown(state: CooldownState): boolean {
   if (Date.now() >= state.cooldownUntil) {
     state.cooldownUntil = 0;
     state.dailyQuotaExhausted = false;
+    state.cooldownSource = undefined;
     return false;
   }
   return true;
@@ -430,6 +435,7 @@ function recordSuccess(state: CooldownState): void {
   state.consecutiveFailures = 0;
   state.cooldownUntil = 0;
   state.dailyQuotaExhausted = false;
+  state.cooldownSource = undefined;
 }
 
 function recordFailure(state: CooldownState, scope: string, error: unknown): ParsedGeminiError {
@@ -459,6 +465,12 @@ function recordFailure(state: CooldownState, scope: string, error: unknown): Par
 
     state.dailyQuotaExhausted = true;
     state.cooldownUntil = now + cooldownMs;
+    state.cooldownSource =
+      source === 'API reset timestamp'
+        ? 'api-reset'
+        : source === 'API retry delay'
+          ? 'api-retry-delay'
+          : 'fallback';
     state.consecutiveFailures += 1;
     const resumeIso = new Date(state.cooldownUntil).toISOString();
     console.warn(
@@ -480,6 +492,7 @@ function recordFailure(state: CooldownState, scope: string, error: unknown): Par
         : parsed.retryAfterMs ?? 0;
     const cooldownMs = Math.min(MAX_DAILY_COOLDOWN_MS, Math.max(expCooldown, explicitCooldown));
     state.cooldownUntil = now + cooldownMs;
+    state.cooldownSource = undefined;
     if (now - state.lastLogAt > 30_000) {
       console.warn(
         `Gemini [${scope}] returned HTTP ${parsed.status ?? '429/503'} (${parsed.summary}). Cooling down for ${Math.round(cooldownMs / 1000)}s.`,
@@ -862,6 +875,8 @@ export interface ModerateChatMessageOptions {
       create: (params: Record<string, unknown>) => Promise<{ output_text?: string }>;
     };
   } | null;
+  /** Optional state override for deterministic cooldown/recovery tests. */
+  state?: CooldownState;
 }
 
 export async function moderateChatMessage(
@@ -876,7 +891,7 @@ export async function moderateChatMessage(
 
   const hasInjectedClient = options !== undefined && 'aiClient' in options;
   const ai = hasInjectedClient ? options.aiClient : getAiClient();
-  const state = hasInjectedClient ? createCooldownState() : moderationState;
+  const state = options?.state ?? (hasInjectedClient ? createCooldownState() : moderationState);
   const gate = hasInjectedClient
     ? createRequestGate({
         state,
